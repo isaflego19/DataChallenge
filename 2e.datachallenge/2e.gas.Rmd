@@ -1,0 +1,130 @@
+---
+title: "European natural gas pipeline network"
+author: "Isabella Flego"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, echo = TRUE, eval = TRUE, warning = FALSE, message = FALSE)
+```
+
+```{r}
+library(xml2)
+library(tidyverse)
+library(tidygraph)
+library(igraph)
+library(ggraph)
+library(patchwork)
+
+gas <- read_xml("gas.xml")
+gas <- read_graph("gas.xml", format = "graphml")
+```
+
+```{r}
+grafo <- as_tbl_graph(gas)
+ggraph(grafo, layout = "in_circle") +
+  geom_edge_link(width = 0.5, alpha = 0.6) +
+  geom_node_point(size = 4, color = "steelblue") +
+  geom_node_text(aes(label = name), repel = TRUE, size = 3) +
+  theme_graph()
+```
+
+
+### domanda 1
+On the gas network, compute and compare Katz centrality and power.
+```{r}
+# centralità
+A <- as_adjacency_matrix(gas, attr="weight")
+eig = eigen(A)$values
+r = max(abs(eig))
+alpha = 0.85 / r
+c = alpha_centrality(gas, alpha = alpha, exo = 1)
+
+# potenza
+power = function(A, t) {   
+  n = dim(A)[1];   
+  x0 = rep(0, n);   
+  x1 = rep(1, n);
+  x2 = rep(1, n);   
+  diff = 1   
+  eps = 1/10^t;   
+  iter = 0;   
+  while (diff > eps) {     
+    x0 = x1;     
+    x1 = x2;     
+    x2 = (1/x2) %*% A;     
+    diff = sum(abs(x2 - x0));     
+    iter = iter + 1;   
+  }
+  alpha = ((1/x2) %*% A[,1]) / x2[1];
+  x2 = sqrt(alpha) %*% x2;   
+  return(list(vector = as.vector(x2), iter = iter)) 
+}   
+  
+I = diag(0.15, vcount(gas))
+AI = A + I
+p = power(AI, 6)$vector
+
+confronto <- tibble(
+  paese          = V(gas)$name,
+  centralita     = as.numeric(c),
+  potenza        = as.numeric(p)
+)
+knitr::kable(confronto, caption = "Paesi con rispettiva centralità e potenza")
+
+```
+
+### domanda 2
+In particular, identify powerful contries that are not central and central countries that are not powerful.
+```{r}
+pot_noncentr <- confronto |>
+  filter(potenza > quantile(potenza, 0.75) & 
+           centralita < quantile(centralita, 0.75))
+
+centr_nonpot <- confronto |>
+  filter(centralita > quantile(centralita, 0.75) & 
+           potenza < quantile(potenza, 0.75))
+
+knitr::kable(pot_noncentr, caption = "Paesi con alta potenza ma bassa centralità")
+knitr::kable(centr_nonpot, caption = "Paesi con alta centralità ma bassa potenza")
+```
+
+
+### domanda 3
+Moreover, plot the network with node size proportional to power and centrality and edge width proportional to gas flow.
+```{r}
+V(gas)$power <- p
+V(gas)$centrality <- c
+
+grafo1 <- ggraph(gas) +
+  geom_edge_link(aes(width = weight), color="grey") +
+  scale_edge_width(range = c(0.5, 3)) +
+  geom_node_point(aes(size = centrality), color = "steelblue") +
+  scale_size(range = c(2, 10)) +
+  geom_node_text(aes(label = name), size = 2.5, repel = TRUE) +
+  labs(
+    title = "Centralità di Katz",
+    size = "centralità",
+    edge_width = "flusso di gas"
+  ) +
+  theme_void()
+
+grafo2 <- ggraph(gas) +
+  geom_edge_link(aes(width = weight), color="grey") +
+  scale_edge_width(range = c(0.5, 3)) +
+  geom_node_point(aes(size = power), color = "orange") +
+  scale_size(range = c(2, 10)) +
+  geom_node_text(aes(label = name), size = 2.5, repel = TRUE) +
+  labs(
+    title = "Potenza di Katz",
+    size = "potenza",
+    edge_width = "flusso di gas"
+  ) +
+  theme_void()
+
+grafo1 / grafo2
+```
+
+Nel primo grafo la grandezza dei nodi varia in base alla centralità di ciascun paese, nel secondo in base alla potenza, mentre in entrambi lo spessore degli archi cambia con l'intensità dei flussi di gas. Confrontando le due reti si nota che i paesi con centralità più alta come Germania, Repubblica Ceca, Paesi Bassi, Belgio, Norvegia e Slovacchia hanno anche i flussi maggiori. Nella rete della potenza, oltre agli stati precedenti, prendono importanza anche paesi più periferici come Italia, Turchia, Spagna e Romania.

@@ -1,0 +1,101 @@
+---
+title: "A dolphin social network"
+author: "Isabella Flego"
+output: html_document
+editor_options: 
+  chunk_output_type: inline
+---
+```{r setup, include=FALSE}
+# cache results
+knitr::opts_chunk$set(cache=TRUE, fig.align='center', echo = TRUE, eval = TRUE,  message=FALSE, warning=FALSE)
+```
+
+```{r}
+library(tidyverse)
+library(igraph)
+library(tidygraph)
+library(corrplot)
+
+edges <- read.csv("dolphin_edges.csv")
+edges <- as_tibble(edges)
+edges
+nodes <- read.csv("dolphin_nodes.csv")
+nodes <- as_tibble(nodes)
+nodes
+```
+
+### domanda 1
+Are tied dolphins friends or lovers?
+```{r}
+nodes <- nodes |>
+  mutate(
+    id = c(1: nrow(nodes))
+  ) 
+
+dolphins <- edges |>
+  left_join(nodes, by= c("x" = "id")) |>
+  rename(name.x = name,
+         sex.x = sex) |>
+  left_join(nodes, by= c("y" = "id")) |>
+  rename(name.y = name,
+         sex.y = sex) |>
+  select(name.x, sex.x, x, y, sex.y, name.y)
+dolphins
+```
+
+```{r}
+friends <- dolphins |>
+  filter(sex.x == sex.y) 
+friends
+
+lovers <- dolphins |>
+  filter(sex.x != sex.y)
+lovers
+
+n_friends = nrow(friends)
+n_lovers = nrow(lovers)
+n_dolphins = nrow(edges)
+percentual_friends = n_friends / n_dolphins * 100
+percentual_lovers = n_lovers / n_dolphins * 100
+cat("Il numero di coppie di amici è" ,n_friends, "e il numero di coppie di amanti è" ,n_lovers)
+cat("La percentuale del rapporto di amicizia è del" ,percentual_friends, "% mentre quella degli amanti è del" ,percentual_lovers, "%")
+```
+
+### domanda 2
+Compute degree, closeness, betweenness and PageRank on the network. Are female dolphins performing better than male ones on these metrics?
+```{r}
+graph = tbl_graph(nodes = nodes, edges = edges, directed = FALSE)
+
+data <- nodes |>
+  mutate(
+    degree = degree(graph),
+    closeness = closeness(graph),
+    betweenness = betweenness(graph),
+    pagerank = page_rank(graph)$vector
+  )
+data
+
+statistics <- data |>
+  group_by(sex) |>
+  summarize(
+    mean_degree = mean(degree),
+    mean_closeness = mean(closeness),
+    mean_betweenness = mean(betweenness),
+    mean_pagerank = mean(pagerank)
+  )
+statistics
+```
+
+In media le femmine ottengono valori più elevati rispetto ai maschi su tutte e quattro le metriche.
+
+
+### domanda 3
+Study the correlation among the four centrality measures and visualize it with the corrplot package.
+```{r}
+data <- data |>
+  select(-sex, -name, -id)
+
+correlation = cor(data)
+corrplot(correlation, method = "ellipse")
+```
+Osservando il grafico si può dire che le quattro metriche hanno tutte correlazioni positive tra loro e quella più forte si registra tra "degree" e "pagerank", mentre quella più debole è tra "degree" e "betweenness".
