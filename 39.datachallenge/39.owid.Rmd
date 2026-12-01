@@ -1,0 +1,748 @@
+---
+title: "The carbon footprint of nations"
+output:
+  html_document:
+    theme: spacelab
+    highlight: pygments
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(cache = TRUE, message = FALSE)
+```
+
+The Our World in Data CO₂ and Greenhouse Gas Emissions dataset contains historical emissions data for countries and regions worldwide, extending back more than two centuries for some locations.
+
+Each row represents a country or region in a particular year. The dataset includes several indicators:
+
+| Variable | Description |
+|----|----|
+| `country` | Country or region |
+| `year` | Year of observation |
+| `co2` | Annual CO₂ emissions, million tonnes |
+| `co2_per_capita` | Annual CO₂ emissions per person, tonnes |
+| `cumulative_co2` | Historical cumulative CO₂ emissions, million tonnes |
+| `population` | Population |
+| `coal_co2`, `oil_co2`, `gas_co2` | Annual CO₂ emissions from different fuels |
+
+Dataset: [Our World in Data – CO₂ Data](https://github.com/owid/co2-data)
+
+# Challenges
+
+The objective is to combine statistical reasoning and computational creativity to tell a meaningful story about the human contribution to climate change.
+
+1.  Analyse and visualize the dataset using the standard data science pipeline and the `tidyverse` libraries.
+
+2.  Design an original artwork that communicates a meaningful aspect of global CO₂ emissions. You can use any programming language (or no programming at all) and involve one or more senses (not necessarily only sight).
+
+| Sense   | Possible data mappings         | What it adds                |
+|---------|--------------------------------|-----------------------------|
+| Sight   | position, color, shape, motion | comparison, pattern         |
+| Hearing | pitch, rhythm, volume, timbre  | temporality, immersion      |
+| Touch   | vibration, resistance, texture | physical consequence        |
+| Smell   | scent type, intensity          | memory, atmosphere, emotion |
+| Taste   | sweetness, bitterness, acidity | incorporation, intimacy     |
+
+Finnally, think about the following questions:
+
+1.  Can data art reveal patterns that conventional visualization cannot?
+2.  Is emotional understanding a legitimate form of understanding data?
+
+## Delivery
+
+1.  An R markdown document and its rendering in HTML for the data analysis
+2.  Prepare a brief presentation (with or without slides) in which you talk about your artistic work
+3.  Put everything on your GitHub repo and send the folder link to the teacher before the deadline
+4.  You will present your artwork (using my laptop) during a dedicated class using at most 10 minutes
+5.  Preferably, work in small groups (2 or 3 people)
+
+# Dentro e fuori: evoluzione dei gas serra e della temperatura dal 1882 al 2024
+
+### Setup, controllo dei valori mancanti (NA) e suddivisione in 3 periodi
+
+In questa prima fase carichiamo il dataset OWID, selezioniamo soltanto le variabili coerenti con il progetto su scala globale ("World"), verifichiamo anno per anno la presenza di NA per individuare l'intervallo completo privo di buchi.
+
+```{r}
+library(tidyverse)
+
+url_owid <- "https://raw.githubusercontent.com/owid/co2-data/master/owid-co2-data.csv"
+file_locale <- "owid-co2-data.csv"
+
+# Aumenta il timeout se la connessione è lenta
+options(timeout = max(300, getOption("timeout")))
+
+# Scarica il file solo se non è già presente nella cartella di lavoro
+if (!file.exists(file_locale)) {
+  download.file(
+    url = url_owid,
+    destfile = file_locale,
+    mode = "wb",
+    method = "libcurl"
+  )
+}
+
+# Legge il CSV locale
+raw_co2 <- read_csv(file_locale, show_col_types = FALSE)
+
+colonne_interesse <- c(
+  "country", "year",
+  "co2", "cumulative_co2",
+  "coal_co2", "oil_co2", "cement_co2",
+  "gas_co2", "methane", "nitrous_oxide",
+  "temperature_change_from_ghg"
+)
+
+# Tabella completa su "World" con le sole colonne che ci interessano
+world_colonne <- raw_co2 %>%
+  filter(country == "World") %>%
+  select(all_of(colonne_interesse))
+
+# Conteggio quanti NA ha ciascuna colonna su "World"
+conteggio_na <- world_colonne %>%
+  summarise(
+    across(everything(), ~ sum(is.na(.x)))
+  ) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "colonna",
+    values_to = "n_na"
+  )
+
+knitr::kable(conteggio_na, caption = "Conteggio dei valori NA per colonna su 'World'")
+```
+
+Abbiamo scelto di analizzare esclusivamente le righe relative a "World", perché il nostro progetto vuole rappresentare l'evoluzione globale delle emissioni nel tempo. In questo modo evitiamo di sommare Paesi e aggregati geografici che sono già inclusi nel totale mondiale, rischiando di conteggiare più volte le stesse emissioni.
+
+Inoltre, abbiamo scelto di eliminare le righe contenenti almeno un valore mancante (NA) nelle variabili selezionate, così da lavorare su un intervallo temporale continuo e omogeneo per tutte le analisi. Questa scelta ci permette di confrontare le tre epoche utilizzando gli stessi indicatori, evitando che la disponibilità differente dei dati possa influenzare i risultati. Il criterio comporta una riduzione dell'intervallo temporale analizzato, che abbiamo quindi limitato al periodo in cui tutte le variabili considerate risultano disponibili.
+
+```{r}
+# Nuova tabella senza nessuna riga con NA nelle colonne selezionate
+world_senza_na <- world_colonne %>%
+  drop_na()
+
+# Anni dal quale il problema dei NA non si presenta più e abbiamo tutti i dati
+anni_completi_info <- world_senza_na %>%
+  summarise(
+    anno_inizio_senza_na = min(year),
+    anno_fine_senza_na = max(year),
+    n_righe_complete = n()
+  )
+
+knitr::kable(anni_completi_info, caption = "Intervallo di anni completo senza valori NA su 'World'")
+```
+
+Il controllo mostra che tutte le variabili selezionate sono complete (tutto_completo = TRUE, zero NA) in modo continuativo dal 1882 al 2024 (143 anni), mentre negli anni precedenti mancano soprattutto gas_co2 e altri indicatori. Questo ci permette di lavorare su una serie continua e omogenea divisa in tre fasi ben definite (33, 55 e 55 anni) senza dover gestire dati mancanti all'interno delle epoche.
+
+Definiamo la variabile numerica epoca (1, 2, 3) corrispondente alle tre scatole: Periodo 1 (1882–1914, fino alla chiusura della Seconda Rivoluzione Industriale) e poi due periodi uguali di 55 anni (1915–1969 e 1970–2024).
+
+```{r}
+# Tabella definitiva su "World" senza NA con colonna numerica epoca (1, 2, 3)
+# Epoca 1: fino al 1914
+# Epoca 2: prima metà equa di 1915-2024 (1915-1969 -> 55 anni)
+# Epoca 3: seconda metà equa di 1915-2024 (1970-2024 -> 55 anni)
+co2_definitiva <- world_senza_na %>%
+  arrange(year) %>%
+  mutate(
+    epoca = case_when(
+      year <= 1914 ~ 1,
+      year >= 1915 & year <= 1969 ~ 2,
+      year >= 1970 ~ 3
+    )
+  )
+
+etichette_epoche <- c(
+  "1" = "Epoca 1 (fino al 1914)",
+  "2" = "Epoca 2 (1915-1969)",
+  "3" = "Epoca 3 (1970-2024)"
+)
+
+co2_definitiva %>%
+  group_by(epoca) %>%
+  summarise(
+    anno_inizio = min(year),
+    anno_fine = max(year),
+    n_anni = n(),
+    tot_na = sum(across(everything(), is.na)),
+    .groups = "drop"
+  ) %>%
+  knitr::kable(caption = "Riepilogo della tabella definitiva co2_definitiva per epoca")
+```
+
+Il controllo mostra che tutte le variabili selezionate sono complete (tutto_completo = TRUE, zero NA) in modo continuativo dal 1882 al 2024 (143 anni), mentre negli anni precedenti mancano soprattutto gas_co2 e altri indicatori. Questo ci permette di lavorare su una serie continua e omogenea divisa in tre fasi ben definite (33, 55 e 55 anni) senza dover gestire dati mancanti all'interno delle epoche.
+
+### Analisi dell'Esterno
+
+Qui aggreghiamo per ciascuna epoca (1, 2, 3) le sole fonti fossili e materiali tangibili (coal_co2, oil_co2, cement_co2), escludendo i gas, e calcoliamo le relative quote percentuali per rappresentarle tramite un grafico a barre impilate al 100%, che funge da riferimento per le proporzioni dei colori dipinti all'esterno delle tre scatole.
+
+```{r}
+# Quote percentuali delle sole fonti fossili e materiali tangibili (esclusi i gas)
+esterno_epoche <- co2_definitiva %>%
+  group_by(epoca) %>%
+  summarise(
+    Carbone = mean(coal_co2, na.rm = TRUE),
+    Petrolio = mean(oil_co2, na.rm = TRUE),
+    Cemento = mean(cement_co2, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(Carbone, Petrolio, Cemento),
+    names_to = "fonte_tangibile",
+    values_to = "media_annua"
+  ) %>%
+  group_by(epoca) %>%
+  mutate(
+    quota_pct = media_annua / sum(media_annua)
+  ) %>%
+  ungroup()
+
+# Tabella delle percentuali
+esterno_epoche %>%
+  select(epoca, fonte_tangibile, quota_pct) %>%
+  mutate(quota_pct = round(quota_pct * 100, 1)) %>%
+  pivot_wider(
+    names_from = fonte_tangibile,
+    values_from = quota_pct
+  ) %>%
+  knitr::kable(
+    caption = "Quote percentuali medie annue delle fonti tangibili per epoca"
+  )
+
+# Grafico a barre impilate al 100%
+ggplot(
+  esterno_epoche,
+  aes(x = factor(epoca),
+      y = quota_pct,
+      fill = fonte_tangibile)
+) +
+  geom_col(position = "fill", width = 0.55) +
+  scale_x_discrete(labels = etichette_epoche) +
+  scale_y_continuous(
+    labels = function(x) paste0(round(x * 100), "%")
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Carbone" = "#BD5148",
+      "Petrolio" = "#478052",
+      "Cemento" = "#E2A0AD"
+    )
+  ) +
+  labs(
+    title = "Esterno delle 3 scatole: proporzioni delle fonti tangibili",
+    subtitle = "Composizione percentuale delle emissioni medie annue",
+    x = NULL,
+    y = "Quota percentuale",
+    fill = "Fonte tangibile"
+  ) +
+  theme_minimal()
+```
+
+Per l'analisi dell'esterno abbiamo considerato le emissioni legate a carbone, petrolio e cemento, associandole a materiali e colori tangibili. Abbiamo calcolato la media annuale delle emissioni di ciascuna fonte nei tre periodi storici e successivamente le relative proporzioni percentuali. Questa scelta permette di confrontare la composizione delle fonti tra epoche di diversa durata. Le percentuali ottenute sono state utilizzate per definire le proporzioni cromatiche delle facciate delle tre scatole.
+
+### Analisi dell'Interno (gas invisibili e andamento temperatura)
+
+In questa sezione analizziamo per i tre periodi l'evoluzione dei gas invisibili e dell'accumulo (co2, cumulative_co2, gas_co2, methane, nitrous_oxide) tramite tabelle e small multiples.
+
+```{r}
+# Crescita e accumulo dei gas invisibili per epoca
+
+interno_gas <- co2_definitiva %>%
+  group_by(epoca) %>%
+  summarise(
+    `CO2 annua media` = mean(co2, na.rm = TRUE),
+    
+    `CO2 cumulativa (fine epoca)` =
+      cumulative_co2[which.max(year)],
+    
+    `CO2 da gas naturale (media)` =
+      mean(gas_co2, na.rm = TRUE),
+    
+    `Metano (media)` =
+      mean(methane, na.rm = TRUE),
+    
+    `Protossido di azoto (media)` =
+      mean(nitrous_oxide, na.rm = TRUE),
+    
+    .groups = "drop"
+  )
+
+# Tabella riassuntiva
+knitr::kable(
+  interno_gas,
+  digits = 2,
+  caption = "Crescita e accumulo dei gas invisibili nelle 3 epoche"
+)
+
+# Palette cromatica per gli indicatori
+palette_interno <- c(
+  "CO2 annua media" = "#C69A56",
+  "CO2 cumulativa (fine epoca)" = "#946B38",
+  "CO2 da gas (media)" = "#849080",
+  "Metano (media)" = "#64818A",
+  "Protossido di azoto (media)" = "#9A8494"
+)
+
+# Preparazione dati e grafico
+interno_gas %>%
+  pivot_longer(
+    cols = -epoca,
+    names_to = "gas_indicatore",
+    values_to = "valore"
+  ) %>%
+  mutate(
+    gas_indicatore = factor(
+      gas_indicatore,
+      levels = names(palette_interno)
+    )
+  ) %>%
+  ggplot(
+    aes(
+      x = factor(epoca),
+      y = valore,
+      fill = gas_indicatore
+    )
+  ) +
+  geom_col(width = 0.58, show.legend = FALSE) +
+  scale_x_discrete(
+    labels = c(
+      "1" = "E1",
+      "2" = "E2",
+      "3" = "E3"
+    )
+  ) +
+  scale_y_continuous(
+    labels = function(x) format(
+      x,
+      scientific = FALSE,
+      big.mark = " "
+    )
+  ) +
+  scale_fill_manual(values = palette_interno) +
+  facet_wrap(
+    ~ gas_indicatore,
+    scales = "free_y",
+    ncol = 2
+  ) +
+  labs(
+    title = "Interno delle 3 scatole: crescita e accumulo dei gas invisibili",
+    subtitle = "E1: fino al 1914 | E2: 1915-1969 | E3: 1970-2024",
+    x = NULL,
+    y = "Valore"
+  ) +
+  theme_minimal() +
+  theme(
+    strip.text = element_text(face = "bold", size = 10),
+    panel.spacing = unit(1, "lines")
+  )
+```
+
+Per l'interno abbiamo analizzato l'evoluzione della CO₂, del metano, del protossido di azoto e delle emissioni di CO₂ derivanti dal gas nei tre periodi storici. Per le emissioni annuali abbiamo calcolato la media di ogni epoca, mentre per la CO₂ cumulativa abbiamo considerato il valore raggiunto alla fine di ciascun periodo, in modo da rappresentare l'accumulo nel tempo.
+
+I risultati permettono di confrontare l'evoluzione dei gas serra e di tradurla in quantità e volumi crescenti di materiali all'interno delle scatole, rendendo visibile un fenomeno normalmente impercettibile.
+
+### Evoluzione delle emissioni globali annuali di CO₂
+
+Il grafico rappresenta l'andamento delle emissioni globali annuali di CO₂ dal 1882 al 2024, permettendo di osservare la crescita nel corso del tempo e i cambiamenti nella sua intensità. La visualizzazione evidenzia come le emissioni siano progressivamente aumentate con l'espansione delle attività industriali e l'utilizzo sempre più intensivo delle fonti fossili. Le linee verticali tratteggiate suddividono il grafico nelle tre epoche individuate per il progetto, mettendo in relazione l'andamento storico delle emissioni con la suddivisione delle tre scatole. Questo grafico offre una visione complessiva del fenomeno, mostrando non soltanto i valori medi delle singole epoche, ma anche il percorso che ha portato alla crescita delle emissioni nel tempo.
+
+```{r}
+# Andamento delle emissioni globali annuali di CO2
+ggplot(co2_definitiva, aes(x = year, y = co2)) +
+  
+  # Evidenziazione delle tre epoche
+  annotate("rect", xmin = 1882, xmax = 1914,
+           ymin = -Inf, ymax = Inf,
+           fill = "#393A38", alpha = 0.07) +
+  annotate("rect", xmin = 1915, xmax = 1969,
+           ymin = -Inf, ymax = Inf,
+           fill = "#795039", alpha = 0.07) +
+  annotate("rect", xmin = 1970, xmax = 2024,
+           ymin = -Inf, ymax = Inf,
+           fill = "#B4B2AA", alpha = 0.18) +
+  
+  geom_line(color = "#393A38", linewidth = 0.8) +
+  
+  geom_vline(xintercept = c(1914, 1969),
+             linetype = "dashed",
+             color = "gray50") +
+  
+  scale_y_continuous(
+    labels = function(x) format(x, scientific = FALSE,
+                                big.mark = " ")
+  ) +
+  
+  labs(
+    title = "L'evoluzione delle emissioni globali di CO2",
+    subtitle = "Andamento annuale dal 1882 al 2024 e suddivisione nelle tre epoche",
+    x = "Anno",
+    y = "Emissioni annuali di CO2 (milioni di tonnellate)"
+  ) +
+  
+  theme_minimal()
+```
+
+### Evoluzione delle fonti emissive nel tempo
+
+Il grafico ad area impilata mostra l'evoluzione delle emissioni annuali di CO₂ derivanti da carbone, petrolio e cemento dal 1882 al 2024. A differenza del grafico percentuale utilizzato per definire l'esterno delle scatole, questa visualizzazione rappresenta le quantità assolute delle emissioni, consentendo di osservare come il contributo delle singole fonti si sia trasformato nel corso della storia e come sia cambiato il loro peso all'interno del totale.
+
+L'area del carbone evidenzia il ruolo delle fonti energetiche legate all'industrializzazione, mentre quella del petrolio permette di osservare la crescente importanza di questa risorsa. Il cemento rappresenta invece il contributo emissivo legato allo sviluppo delle infrastrutture e dell'ambiente costruito. La visualizzazione integra l'analisi delle proporzioni per l'esterno delle scatole, offrendo una prospettiva temporale più dinamica sulla trasformazione delle fonti emissive.
+
+```{r}
+# Evoluzione delle fonti emissive nel tempo
+
+fonti_tempo <- co2_definitiva %>%
+  select(year, coal_co2, oil_co2, cement_co2) %>%
+  pivot_longer(
+    cols = c(coal_co2, oil_co2, cement_co2),
+    names_to = "fonte",
+    values_to = "emissioni"
+  ) %>%
+  mutate(
+    fonte = recode(
+      fonte,
+      "coal_co2" = "Carbone",
+      "oil_co2" = "Petrolio",
+      "cement_co2" = "Cemento"
+    ),
+    fonte = factor(
+      fonte,
+      levels = c("Carbone", "Petrolio", "Cemento")
+    )
+  )
+
+# Palette cromatica
+palette_esterno <- c(
+  "Carbone" = "#BD5148",
+  "Petrolio" = "#478052",
+  "Cemento" = "#E2A0AD"
+)
+
+# Grafico ad area impilata
+ggplot(
+  fonti_tempo,
+  aes(
+    x = year,
+    y = emissioni,
+    fill = fonte
+  )
+) +
+  
+  geom_area(alpha = 0.95) +
+  
+  # Suddivisione delle tre epoche
+  geom_vline(
+    xintercept = c(1914, 1969),
+    linetype = "dashed",
+    color = "gray40",
+    linewidth = 0.5
+  ) +
+  
+  scale_fill_manual(
+    values = palette_esterno
+  ) +
+  
+  scale_x_continuous(
+    breaks = seq(1880, 2020, by = 20)
+  ) +
+  
+  scale_y_continuous(
+    labels = function(x) format(
+      x,
+      scientific = FALSE,
+      big.mark = " "
+    )
+  ) +
+  
+  labs(
+    title = "Evoluzione delle fonti emissive nel tempo",
+    subtitle = "Emissioni annuali globali di CO2 da carbone, petrolio e cemento (1882–2024)",
+    x = "Anno",
+    y = "Emissioni annuali (milioni di tonnellate di CO2)",
+    fill = "Fonte emissiva"
+  ) +
+  
+  theme_minimal() +
+  
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold")
+  )
+```
+
+### Analisi delle temperature
+
+In questa sezione analizziamo come cambia la variazione della temperatura causata dall'emissione dei gas serra, per poter collegare l'andamento dei dati delle temperature a quelle percepita dentro le scatole
+
+```{r}
+# Nuova tabella con la variazione di temperatura rispetto all'anno precedente
+co2_temp <- co2_definitiva %>%
+  arrange(year) %>%
+  mutate(
+    var_anno_prec = temperature_change_from_ghg - lag(temperature_change_from_ghg)
+  )
+
+temp_epoche <- co2_temp %>%
+  group_by(epoca) %>%
+  summarise(
+    anno_inizio = min(year),
+    anno_fine = max(year),
+    var_media = mean(var_anno_prec, na.rm = TRUE),
+    var_totale = sum(var_anno_prec, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+knitr::kable(temp_epoche, digits = 3, caption = "Andamento di temperature_change_from_ghg nelle tre epoche (1882-2024)")
+
+# Grafico a barre per la variazione totale delle temperature
+ggplot(
+  temp_epoche,
+  aes(
+    x = factor(epoca),
+    y = var_totale,
+    fill = factor(epoca)
+  )
+) +
+  geom_col(width = 0.55, show.legend = FALSE) +
+  scale_x_discrete(
+    labels = c(
+      "1" = "E1",
+      "2" = "E2",
+      "3" = "E3"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "1" = "#D99A45",
+      "2" = "#B85C67",
+      "3" = "#477F91"
+    )
+  ) +
+  labs(
+    title = "Variazione totale anno su anno per epoca",
+    x = NULL,
+    y = "Variazione totale (°C)"
+  ) +
+  theme_minimal()
+```
+
+La tabella e il grafico a colonne mostrano una chiara accelerazione sia della variazione annuale media sia della variazione totale: aumenta di 0.126 nella prima epoca, di 0.441 nella seconda e di 1.041 nella terza. Anche riproporzionando il primo periodo alla durata degli altri due, i valori restano ordinati in modo crescente, confermando un aumento sempre più marcato.
+
+```{r}
+# Grafici per confrontare le variazioni rispetto gli anni precedenti
+co2_temp %>%
+  filter(!is.na(var_anno_prec)) %>%
+  ggplot(
+    aes(
+      x = year,
+      y = var_anno_prec,
+      color = factor(epoca)
+    )
+  ) +
+  geom_point(size = 1.8, alpha = 0.5, show.legend = FALSE) +
+  facet_wrap(
+    ~ epoca,
+    scales = "free",
+    ncol = 2
+  ) +
+  scale_color_manual(
+    values = c(
+      "1" = "#D99A45",
+      "2" = "#B85C67",
+      "3" = "#477F91"
+    )
+  ) +
+  labs(
+    title = "Variazione di temperatura attribuita ai gas serra per anno e per epoca",
+    x = "Anno",
+    y = "Variazione di temperatura rispetto all'anno precedente (°C)"
+    ) +
+  theme_minimal() +
+  theme(
+    strip.text = element_text(face = "bold", size = 10),
+    panel.spacing = unit(1, "lines")
+  )
+
+# Grafico dell'andamento della temperatura
+ggplot(co2_definitiva, aes(x = year, y = temperature_change_from_ghg)) +
+  
+  # Evidenziazione delle tre epoche
+  annotate("rect", xmin = 1882, xmax = 1914,
+           ymin = -Inf, ymax = Inf,
+           fill = "#393A38", alpha = 0.07) +
+  annotate("rect", xmin = 1915, xmax = 1969,
+           ymin = -Inf, ymax = Inf,
+           fill = "#795039", alpha = 0.07) +
+  annotate("rect", xmin = 1970, xmax = 2024,
+           ymin = -Inf, ymax = Inf,
+           fill = "#B4B2AA", alpha = 0.18) +
+  
+  geom_line(color = "#393A38", linewidth = 0.8) +
+  
+  geom_vline(xintercept = c(1914, 1969),
+             linetype = "dashed",
+             color = "gray50") +
+  
+  labs(
+    title = "La crescita della temperatura causata dalle emissioni globali di as serra",
+    subtitle = "Andamento annuale dal 1882 al 2024 e suddivisione nelle tre epoche",
+    x = "Anno",
+    y = "Variazione della temperatura"
+  ) +
+  
+  theme_minimal()
+```
+
+Nel primo grafico viene mostrato come cambiano le variazioni rispetto all'anno precedente: l'asse delle ordinate ha una scala diversa per ciascuna epoca e si può notare come nella prima vari tra 0.003 e 0.005, salga fino a circa 0.015 nella seconda e raggiunga valori tra 0.015 e 0.025 nella terza. Questa crescita continua si può osservare meglio nel secondo grafico, dove la linea cresce progressivamente durante i tre periodi e ci aiuta a decidere la temperatura da inserire nelle scatole per far percepire il cambiamento climatico.
+
+### Relazione tra accumulo di CO2 e variazione della temperatura
+
+Ora approfondiamo il rapporto tra l'accumulo storico di CO2 e la variazione della temperatura attribuita ai gas serra. Attraverso uno scatter plot mettiamo in relazione le emissioni cumulative di CO2 con il cambiamento della temperatura, distinguendo le osservazioni in base alle tre epoche individuate. Per ciascun periodo viene aggiunta una retta di regressione lineare, con l'obiettivo di evidenziare l'andamento della relazione e confrontarne le caratteristiche nelle diverse fasi storiche. Questa visualizzazione permette di affiancare all'analisi della crescita delle emissioni una prospettiva sul loro legame con il riscaldamento globale, approfondendo il contributo dell'accumulo nel corso del tempo.
+
+```{r}
+# relazione tra accumulo di c02 e variazione delle temperature
+relazione_temp <- co2_definitiva %>%
+  mutate(
+    accumulo_co2 = cumulative_co2 / 1000,
+    epoca = factor(
+      epoca,
+      levels = c(1, 2, 3),
+      labels = c(
+        "Epoca 1 (fino al 1914)",
+        "Epoca 2 (1915-1969)",
+        "Epoca 3 (1970-2024)"
+      )
+    )
+  )
+
+# Palette cromatica delle tre epoche
+palette_epoche <- c(
+  "Epoca 1 (fino al 1914)" = "#D99A45",  
+  "Epoca 2 (1915-1969)" = "#B85C67",   
+  "Epoca 3 (1970-2024)" = "#477F91"     
+)
+
+# Scatter plot con rette di regressione
+ggplot(relazione_temp, aes(x = accumulo_co2, y = temperature_change_from_ghg, color = epoca)) +
+
+geom_point(alpha = 0.65, size = 2) +
+geom_smooth(method = "lm", formula = y ~ x, se = FALSE, linewidth = 1 ) +
+scale_color_manual(values = palette_epoche) +
+#scale_x_log10() +
+#scale_y_log10() +
+  
+labs(
+  title = "Relazione tra accumulo di CO2 e variazione della temperatura",
+  subtitle = "Come cambia la temperatura al variare della quantità di CO2",
+  x = "Emissioni cumulative di CO2",
+  y = "Variazione temperatura",
+  color = "Periodo storico"
+) +
+
+theme_minimal() +
+theme(
+  plot.title = element_text( face = "bold", size = 14),
+  plot.subtitle = element_text(size = 10),
+  legend.position = "bottom",
+  legend.title = element_text(face = "bold")
+)
+
+```
+
+Per approfondire il confronto tra le tre epoche, analizziamo le rispettive regressioni lineari attraverso il calcolo del coefficiente angolare e dell'indice R\^2. Il coefficiente angolare permette di valutare come varia la temperatura attribuita ai gas serra al crescere delle emissioni cumulative di CO2, mentre l'indice R\^2 misura quanto il modello lineare riesce a descrivere la variabilità dei dati. Il confronto di questi indicatori consente di evidenziare eventuali differenze nell'intensità della relazione tra accumulo di CO2 e variazione della temperatura nei tre periodi storici considerati.
+
+```{r}
+# Confronto delle regressioni tra le tre epoche
+
+confronto_regressioni <- relazione_temp |>
+  group_by(epoca) |>
+  group_modify(~ {
+    modello <- lm(
+      temperature_change_from_ghg ~ accumulo_co2,
+      data = .x
+    )
+
+    tibble(
+      pendenza = coef(modello)[2],
+      R2 = summary(modello)$r.squared
+    )
+  }) |>
+  ungroup()
+
+knitr::kable(
+  confronto_regressioni,
+  digits = 5,
+  caption = "Confronto delle regressioni lineari tra le tre epoche"
+)
+
+```
+
+I risultati mostrano una relazione positiva tra l’accumulo di CO2 e la variazione della temperatura in tutte e tre le epoche. La pendenza diminuisce progressivamente, passando da 0,00201 nella prima epoca a 0,00071 nella terza: ciò indica che la variazione della temperatura associata alla CO2 cumulata risulta inferiore nei periodi più recenti. I valori di R\^2, molto vicini a 1, evidenziano un’elevata capacità delle regressioni lineari di descrivere la variabilità dei dati in ciascun periodo.
+
+Dopo aver esaminato il rapporto tra le emissioni cumulative di CO2 e la variazione della temperatura, approfondiamo l'analisi considerando il totale annuo delle emissioni dei principali gas serra: CO2, metano e protossido di azoto. Attraverso uno scatter plot mettiamo in relazione le emissioni annuali complessive con la variazione della temperatura attribuita ai gas serra, distinguendo i punti in base alle tre epoche storiche. Per ciascun periodo viene inoltre tracciata una retta di regressione lineare, così da confrontare visivamente e statisticamente l'andamento della relazione nelle diverse fasi.
+
+```{r}
+# Relazione tra emissioni annuali complessive e temperatura
+
+relazione_temp2 <- co2_definitiva |>
+  arrange(year) |>
+  mutate(
+    emissioni_ghg = co2 + methane + nitrous_oxide,
+    epoca = factor(
+      epoca,
+      levels = c(1, 2, 3),
+      labels = c(
+        "Epoca 1 (fino al 1914)",
+        "Epoca 2 (1915-1969)",
+        "Epoca 3 (1970-2024)"
+      )
+    )
+  )
+
+ggplot(relazione_temp2, aes(x = emissioni_ghg, y = temperature_change_from_ghg, color = epoca)) +
+
+geom_point(alpha = 0.65, size = 2) +
+geom_smooth( method = "lm", formula = y ~ x, se = FALSE, linewidth = 1) +
+#scale_x_log10() +
+#scale_y_log10() +
+
+scale_color_manual(values = palette_epoche) +
+  
+labs(
+  title = "Relazione tra emissioni annuali di Gas serra e variazione della temperatura",
+  subtitle = "Emissione di gas serra",
+  x = "Emissioni annuali totali di GHG",
+  y = "Variazione temperatura",
+  color = "Periodo storico"
+) +
+
+theme_minimal() +
+
+theme(
+  plot.title = element_text(face = "bold", size = 14),
+  plot.subtitle = element_text(size = 10),
+  legend.position = "bottom",
+  legend.title = element_text(face = "bold")
+)
+```
+
+```{r}
+confronto_regressioni2 <- relazione_temp2 %>%
+  group_by(epoca) %>%
+  group_modify(~ {
+    modello <- lm(temperature_change_from_ghg ~ emissioni_ghg, data = .x)
+    s <- summary(modello)
+    tibble(
+      pendenza = coef(modello)[2],
+      R2 = s$r.squared,
+      p_value = coef(s)[2, 4]
+    )
+  }) %>%
+  ungroup()
+
+knitr::kable(
+  confronto_regressioni2,
+  digits = 5,
+  caption = "Confronto delle regressioni lineari tra emissioni gas serra e temperatura"
+)
+```
+
+I risultati mostrano una relazione positiva tra le emissioni di gas serra e la variazione della temperatura in tutte e tre le epoche. A differenza di quanto osservato per la CO2 cumulata, la pendenza diminuisce dalla prima alla seconda epoca, passando da 0,00004 a 0,00003, per poi rimanere sostanzialmente stabile nella terza. Ciò suggerisce che la variazione della temperatura associata a un incremento unitario delle emissioni presenta un'intensità leggermente inferiore rispetto alla prima fase storica.
+
+La relazione tra CO2 e temperatura non è perfettamente lineare, poiché il forcing radiativo generato dalla CO2 aumenta approssimativamente in modo logaritmico rispetto alla sua concentrazione atmosferica. Ciò significa che, all'aumentare della concentrazione di CO2, il suo effetto riscaldante continua a crescere, ma non in maniera proporzionale. Questa caratteristica può contribuire a spiegare perché, rappresentando entrambe le variabili su scala logaritmica, i punti tendano a disporsi lungo una retta, evidenziando una relazione di tipo potenziale tra le variabili.
